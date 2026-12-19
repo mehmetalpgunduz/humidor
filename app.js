@@ -361,11 +361,12 @@ async function backupBlob() {
 }
 /** Shows a Save button once the file is ready: iPadOS only opens its share panel straight from a tap. */
 async function offerFile(title, text, name, make, done) {
-  const sh = sheet({ title, save: null, draft: {}, body: () => `<p>${esc(text)}</p>${sh?.file ? '<button class="btn main" data-act="saveFile">Save File…</button>' : '<p class="dim">Getting the file ready…</p>'}`, on: {
+  const sh = sheet({ title, save: null, draft: {}, body: (_, me) => `<p>${esc(text)}</p>${me.file ? '<button class="btn main" data-act="saveFile">Save File…</button>' : '<p class="dim">Getting the file ready…</p>'}`, on: {
     async saveFile() {
       const f = sh.file;
-      if (isApple && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') tell('The file was not saved', e.message); return; } }
-      else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+      let shared = false;
+      if (isApple && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); shared = true; } catch (e) { if (e.name === 'AbortError') return; } }
+      if (!shared) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
       sh.close(); done?.();
     } } });
   try { const b = await make(); sh.file = new File([b], name, { type: b.type }); sh.refresh(); } catch (e) { sh.close(); tell('The file could not be made', e.message || String(e)); }
@@ -409,7 +410,7 @@ const sheets = [];
 function sheet(o) {
   const el = document.createElement('dialog'), sh = { ...o, el };
   el.className = o.cls || '';
-  sh.refresh = () => { const b = $('.body', el), top = b.scrollTop, det = $('details', b); if (det) sh.draft.open = det.open; b.innerHTML = o.body(sh.draft); b.scrollTop = top; live(sh); fillPhotos(b); };
+  sh.refresh = () => { const b = $('.body', el), top = b.scrollTop, det = $('details', b); if (det) sh.draft.open = det.open; b.innerHTML = o.body(sh.draft, sh); b.scrollTop = top; live(sh); fillPhotos(b); };
   sh.close = () => el.close();
   el.innerHTML = `<header>${o.menu ? `<h2 class="clip">${esc(o.title)}</h2>` : `<button class="btn plain" data-act="cancel">${o.save ? 'Cancel' : 'Close'}</button><h2 class="clip">${esc(o.title)}</h2>${o.save ? `<button class="btn main" data-act="save">${esc(o.save)}</button>` : '<span style="width:70px"></span>'}`}</header><div class="body"></div>`;
   el.addEventListener('close', () => { sheets.splice(sheets.indexOf(sh), 1); el.remove(); o.closed?.(); });
@@ -613,7 +614,8 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el || el.disabled) return;
   const dlg = el.closest('dialog'), sh = dlg && sheets.find(s => s.el === dlg), f = sh?.on?.[el.dataset.act] || acts[el.dataset.act];
   if (el.closest('label') && el.tagName !== 'INPUT') e.preventDefault();
-  f?.(el, sh);
+  // A button that fails says so instead of doing nothing.
+  (async () => f?.(el, sh))().catch(err => { console.error(err); tell("That didn't work", `Close the app, open it again, and try once more. If it keeps happening, tell Claude this message: ${err.message || err}`); });
 });
 document.addEventListener('input', e => { if (e.target.id === 'search') { ui.search = e.target.value; collection.results(); } });
 document.addEventListener('change', async e => {
