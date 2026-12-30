@@ -231,6 +231,28 @@ const Core = (() => {
     }
     return n;
   }
+  // Taking sticks from one or more cigars. A take is { cid, lid, n }: n sticks of one lot.
+
+  /** Why sticks left the inventory without being smoked. Shown in a cigar's activity. */
+  const REASONS = ['Gave away', 'Traded or sold', 'Damaged', 'Lost or miscounted'];
+  /** The lots a cigar's sticks can be taken from in a scope (or only from one lot): ready ones first, then the longest aged. */
+  const takeable = (c, scope, lid) => lotsIn(c, scope).filter(l => l.quantity > 0 && (!lid || l.id === lid))
+    .sort((a, b) => !isReady(a) - !isReady(b) || Date.parse(agingStart(a)) - Date.parse(agingStart(b)));
+  /** Spreads sticks over lots, using up each lot before starting the next: [[lot, count], …]. */
+  function split(count, lots) {
+    let left = count;
+    return lots.map(l => { const n = Math.min(left, l.quantity); left -= n; return [l, n]; }).filter(([, n]) => n > 0);
+  }
+  /** Logs one smoke per stick, without a review. */
+  function smokeSeveral(S, takes, date) { for (const t of takes) for (let i = 0; i < t.n; i++) logSmoke(S, { date, cigarID: t.cid, lotID: t.lid }); }
+  /** Takes sticks out of the inventory that weren't smoked: gifts, trades, damaged ones. Kept in each cigar's activity only. */
+  function takeOut(S, takes, reason, date) {
+    for (const { cid, lid, n } of takes) {
+      const c = cigar(S, cid), l = c.lots.find(x => x.id === lid);
+      l.quantity -= n;
+      c.history.unshift(makeEvent({ date, type: reason, quantity: -n, price: l.pricePaid, humidor: humidorName(S, l.humidorID) }));
+    }
+  }
   const matching = (S, line) => { const k = matchKey(line); return active(S).find(c => matchKey(c) === k); };
   const validLines = lines => lines.filter(l => l.quantity > 0 && (trim(l.brand) || trim(l.name)));
   function addBatch(S, lines, { seller, orderNumber, date: when, humidorID, restDays }) {
@@ -452,5 +474,5 @@ const Core = (() => {
   return { UNASSIGNED, STRENGTHS, FLAVORS, REST_PRESETS, SCORES, BANDS, sum, avg, ci, plural, uuid, iso, midnight, daysBetween, dayKey, setDay, shortDate, shortAge, agingText,
     makeLot, makeCigar, makeSmoke, makeHumidor, readFile, empty, agingStart, agingDays, readyDate, isReady, restLeft, restDone, quantity, stockLots, displayName, title, brandKey, sizeText, band,
     active, trashed, cigar, humidorName, scopeHumidor, cigarsIn, sticksIn, entry, entries, query, nextUp, smokesOf, averageRatings, average, toReview, isUnreviewed, unreviewedSmokes, canReview, suggestions,
-    deleteHumidor, moveHumidor, restoreCigar, merge, restingLots, moveLot, matching, validLines, addBatch, logSmoke, updateSmoke, withReview, clearToReview, sourceLot, deleteSmoke, inventoryCSV, smokeCSV, wrapperFamily, groups, agingTrend, readJournal, importJournal };
+    deleteHumidor, moveHumidor, restoreCigar, merge, restingLots, moveLot, REASONS, takeable, split, smokeSeveral, takeOut, matching, validLines, addBatch, logSmoke, updateSmoke, withReview, clearToReview, sourceLot, deleteSmoke, inventoryCSV, smokeCSV, wrapperFamily, groups, agingTrend, readJournal, importJournal };
 })();

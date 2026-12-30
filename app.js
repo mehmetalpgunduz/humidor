@@ -10,7 +10,7 @@ const device = /iPhone/.test(navigator.userAgent) ? 'iPhone' : isApple ? 'iPad' 
 
 let S = null;                 // the collection
 let prefs = { sort: 'longest', mode: 'list', period: 'year', currency: 'USD', changedAt: null, backedUpAt: null };
-const ui = { filter: 'all', band: null, search: '', withEmpty: false, smokeOrder: 'new', scroll: new Map(), depth: 0 };
+const ui = { filter: 'all', band: null, search: '', withEmpty: false, smokeOrder: 'new', scroll: new Map(), depth: 0, picking: false, picked: new Set() };
 
 // MARK: Storage (IndexedDB)
 
@@ -132,6 +132,7 @@ addEventListener('hashchange', () => {
   const [a, b] = route(), [x, y] = shown.slice(2).split('/');
   if (['inventory', 'all', 'h'].includes(a) && ui.home !== location.hash) { ui.home = location.hash; ui.filter = 'all'; ui.band = null; ui.search = ''; ui.withEmpty = false; }
   document.body.classList.remove('side');
+  stopPicking();
   render();
   $('#view').scrollTop = ui.scroll.get(location.hash) || 0;
   if (a !== x || b !== y) $('#view').focus({ preventScroll: true });
@@ -149,6 +150,7 @@ function render() {
   if (!S) return;
   if (!SCREENS[route()[0]]) { history.replaceState(null, '', '#/inventory'); ui.home = '#/inventory'; }
   shown = location.hash;
+  document.body.classList.toggle('picking', ui.picking);
   const [name, ...args] = route(), page = SCREENS[name](...args), view = $('#view'), top = view.scrollTop;
   document.title = `${page.title} · Cigar Humidor`;
   $('#bar').innerHTML = `${page.sub ? iconBtn('back', 'Back', 'back') : `<button class="icon" id="menuBtn" data-act="openSide" aria-label="Show sidebar">${icon('menu')}</button>`}
@@ -185,16 +187,17 @@ function collection(scope, title) {
     ${next ? `<p class="card"><span class="dim">Next up:</span> <a class="strong" href="${link('c', next.c.id)}">${esc(C.displayName(next.c))}</a> <span class="dim">${sticks(next.l.quantity)} ready ${C.shortDate(C.readyDate(next.l))} (${C.restLeft(next.l) ? C.plural(C.restLeft(next.l), 'day') : 'today'})</span></p>` : ''}
     <div class="bands" role="group" aria-label="Filter by age of oldest lot">${each(C.BANDS, ([b, t, sub]) => `<button class="${b}" data-act="band" data-v="${b}" aria-pressed="${ui.band === b}"><span class="strong small">${t}</span><br><span class="dim small">${C.plural(counts[b], 'cigar')} · ${sub}</span></button>`)}</div>
     <input type="search" id="search" placeholder="Search brand, line, wrapper, seller…" aria-label="Search" autocomplete="off" autocorrect="off" value="${esc(ui.search)}">
-    <div class="row wrap">${chips(FILTERS, ui.filter, 'filter')}<span class="grow"></span>
+    <div class="row wrap">${chips(FILTERS, ui.filter, 'filter')}<span class="grow"></span><button class="chip" data-act="pickMode" aria-pressed="${ui.picking}">Select</button>
       ${humidor !== undefined ? `<label class="row tight"><input type="checkbox" id="withEmpty" ${ui.withEmpty ? 'checked' : ''}>Show smoked-out</label>` : ''}
       <select id="sort" aria-label="Sort" style="width:auto">${each(SORTS, ([v, t]) => `<option value="${v}" ${v === prefs.sort ? 'selected' : ''}>${t}</option>`)}</select>
       ${seg([['list', 'List'], ['brands', 'Brands']], prefs.mode, 'mode')}</div>
     <div id="results"></div></div>`;
   const results = () => {
     const items = C.query(S, base, { filter: ui.filter, band: ui.band, search: ui.search, sort: prefs.sort, scope }), r = C.averageRatings(S);
-    $('#results').innerHTML = !items.length ? `<p class="empty">${ui.search ? 'No cigars match that search.' : 'Nothing here. Try another filter, or add cigars with +.'}</p>`
-      : `<div class="stack tight">${prefs.mode === 'brands' ? brandCards(items, scope) : each(items, e => cigarRow(e, scope, r))}
-        <p class="row dim small"><span class="grow">${sticks(C.sum(items, e => e.qty))} · ${C.plural(items.length, 'cigar')}</span>Value ${money(C.sum(items, e => e.value))}</p></div>`;
+    Object.assign(collection, { items, scope });
+    $('#results').innerHTML = (!items.length ? `<p class="empty">${ui.search ? 'No cigars match that search.' : 'Nothing here. Try another filter, or add cigars with +.'}</p>`
+      : `<div class="stack tight">${prefs.mode === 'brands' && !ui.picking ? brandCards(items, scope) : each(items, e => cigarRow(e, scope, r))}
+        <p class="row dim small"><span class="grow">${sticks(C.sum(items, e => e.qty))} · ${C.plural(items.length, 'cigar')}</span>Value ${money(C.sum(items, e => e.value))}</p></div>`) + (ui.picking ? pickBar() : '');
     fillPhotos($('#results'));
   };
   collection.results = results;
@@ -213,12 +216,29 @@ function places(e) {
   for (const l of e.stock) m.set(l.humidorID, (m.get(l.humidorID) || 0) + l.quantity);
   return [...m].sort((a, b) => (order.get(a[0]) ?? 1e9) - (order.get(b[0]) ?? 1e9)).map(([h, n], _, all) => C.humidorName(S, h) + (all.length > 1 ? ` ×${n}` : '')).join(' · ');
 }
-const cigarRow = (e, scope, r) => `<div class="item ${e.band}"><a href="${link('c', e.c.id)}">${thumb(e.c.photos[0])}<span class="grow">
+const cigarRow = (e, scope, r) => ui.picking ? `<button class="item pickable ${e.band}" data-act="pickRow" data-id="${e.c.id}" aria-pressed="${ui.picked.has(e.c.id)}"><span class="check"></span>${rowBody(e, scope, r)}</button>`
+  : `<div class="item ${e.band}"><a href="${link('c', e.c.id)}">${rowBody(e, scope, r)}</a>${favBtn(e.c)}
+    ${iconBtn('more', `Options for ${C.displayName(e.c)}`, 'cigarMenu', `data-id="${e.c.id}"`)}</div>`;
+const rowBody = (e, scope, r) => `${thumb(e.c.photos[0])}<span class="grow">
     <span class="strong clip" style="display:block">${esc(C.displayName(e.c))}</span>
     <span class="dim small clip" style="display:block">${esc(join(C.sizeText(e.c), `aged ${C.shortAge(e.oldest)}`, e.stock.length > 1 && `${e.stock.length} lots`))}</span>
     ${!scope.startsWith('h:') && e.stock.length ? `<span class="dim small clip" style="display:block">${esc(places(e))}</span>` : ''}</span>
-    <span class="ready-pills">${readyPills(e)}</span><span class="num" aria-label="${sticks(e.qty)} in stock">×${e.qty}</span>${score(r.get(e.c.id))}</a>${favBtn(e.c)}
-    ${iconBtn('more', `Options for ${C.displayName(e.c)}`, 'cigarMenu', `data-id="${e.c.id}"`)}</div>`;
+    <span class="ready-pills">${readyPills(e)}</span><span class="num" aria-label="${sticks(e.qty)} in stock">×${e.qty}</span>${score(r.get(e.c.id))}`;
+
+// Selecting several cigars. The selection is kept while searching or filtering, and dropped when leaving the list.
+const picks = () => C.active(S).filter(c => ui.picked.has(c.id));
+const stopPicking = () => { ui.picking = false; ui.picked.clear(); };
+function pickBar() {
+  const cs = picks(), n = C.sum(cs, c => C.sum(C.takeable(c, collection.scope), l => l.quantity)), all = collection.items.length && collection.items.every(e => ui.picked.has(e.c.id));
+  const b = (label, act, on, v = '') => `<button class="btn" data-act="${act}" data-v="${v}" ${on ? '' : 'disabled'}>${label}</button>`;
+  return `<div id="pickbar" class="row wrap"><b class="grow num" role="status">${cs.length ? `${cs.length} selected<span class="extra"> · ${sticks(n)}</span>` : 'Tap the cigars you want'}</b>${btn(all ? 'Select None' : 'Select All', 'pickAll', 'plain')}
+    ${b('Smoke', 'batch', n, 'smoke')}${b('Move', 'batch', n, 'move')}${b('Take Out', 'batch', n, 'takeOut')}${b(cs.length && cs.every(c => c.favorite) ? 'Unfavorite' : 'Favorite', 'pickFavorite', cs.length)}${btn('Done', 'pickMode', 'plain')}</div>`;
+}
+/** Shows a changed selection without redrawing the list, so the scroll position and VoiceOver stay put. */
+function showPicks() {
+  for (const el of document.querySelectorAll('[data-act=pickRow]')) el.setAttribute('aria-pressed', ui.picked.has(el.dataset.id));
+  $('#pickbar').outerHTML = pickBar();
+}
 const readyBar = e => `<span class="bar" ${e.qty ? '' : 'style="background:var(--line)"'}><i style="width:${e.qty ? e.ready / e.qty * 100 : 0}%"></i></span>`;
 function brandCards(items, scope) {
   const m = new Map();
@@ -498,7 +518,7 @@ const cleanSmoke = ({ open, listed, logged, ...s }) => s;
 
 /** Smoke: takes a stick out and logs it, nothing more. Review: also rates it. A review counts as a smoke too, unless it's for one already in the log. */
 function smokeSheet(cid, { lid, review } = {}) {
-  const c = cid && C.cigar(S, cid), lots = c ? C.stockLots(c).sort((a, b) => !C.isReady(a) - !C.isReady(b) || Date.parse(C.agingStart(a)) - Date.parse(C.agingStart(b))) : [];
+  const c = cid && C.cigar(S, cid), lots = c ? C.takeable(c, 'inventory') : [];
   const logged = c && review ? C.unreviewedSmokes(S, cid).filter(s => !lid || s.lotID === lid).slice(0, 5) : [];
   if (c && !lots.length && !logged.length) return;
   // A review right after smoking is about that smoke, so it doesn't take out a second stick.
@@ -560,6 +580,33 @@ function moveSheet(cid, lid) {
     onSave: () => { const n = Math.min(d.count, lot().quantity); undoable(`Moved ${n} to ${C.humidorName(S, d.dest)}`, () => C.moveLot(S, cid, d.lot, d.dest, n)); },
     body: () => `<h3>${esc(C.displayName(c))}</h3><fieldset>${lots.length > 1 ? field('Lot', pickIn('lot', d.lot, lots.map(l => [l.id, join(C.humidorName(S, l.humidorID), C.shortDate(l.dateReceived), sticks(l.quantity))]))) : ''}${field('From', `<span>${esc(C.humidorName(S, lot().humidorID))}</span>`)}${field('To', pickIn('dest', d.dest, humidorOpts().filter(([h]) => h !== lot().humidorID), 'id'))}${lot().quantity > 1 ? field(`How many of ${lot().quantity}`, stepper('count', d.count, lot().quantity)) : ''}</fieldset><p class="dim small">Moved sticks keep their dates, so aging and rest carry over.</p>` });
 }
+/** Smoke, move or take out sticks of one or more cigars in one go. */
+function batchSheet(action, ids, { scope = 'inventory', lid = null, done } = {}) {
+  const cs = ids.map(id => C.cigar(S, id)).sort((a, b) => C.ci(C.displayName(a), C.displayName(b))), one = cs.length === 1 && cs[0], moving = action === 'move';
+  const verb = { smoke: 'Smoke', move: 'Move', takeOut: 'Take Out' }[action], dests = humidorOpts().filter(([h]) => h !== C.scopeHumidor(scope));
+  const d = { date: C.iso(new Date()), reason: C.REASONS[0], dest: (dests.find(([h]) => h) || [null])[0], lot: lid }, own = new Set();   // own: counts the person changed
+  const lots = c => C.takeable(c, scope, d.lot).filter(l => !moving || l.humidorID !== d.dest), max = c => C.sum(lots(c), l => l.quantity);
+  const fill = all => cs.forEach((c, i) => { if (!own.has('n' + i)) d['n' + i] = all ? max(c) : 1; });
+  const lines = () => cs.map((c, i) => ({ c, k: 'n' + i, max: max(c) })).filter(x => x.max).map(x => ({ ...x, n: Math.min(d[x.k], x.max) })), total = () => C.sum(lines(), x => x.n);
+  fill(moving);
+  const note = { smoke: "Each stick becomes a smoke in your log, without a review. Ones that are still resting are marked as smoked early.", move: 'Moved sticks keep their dates, so aging and rest carry over.',
+    takeOut: "Leaves your inventory without counting as a smoke. You'll find it under Activity on the cigar's page." }[action];
+  const sh = sheet({ title: `${verb} ${one ? C.displayName(one) : `${cs.length} Cigars`}`, save: verb, draft: d, valid: () => total() > 0, saveText: () => `${verb} ${total()}`,
+    changed: p => { if (/^n\d/.test(p)) own.add(p); else if (p === 'dest' || p === 'lot') fill(moving); },
+    on: { fill(el) { own.clear(); fill(el.dataset.v === 'all'); sh.refresh(); } },
+    onSave: () => {
+      const n = total(), takes = lines().flatMap(x => C.split(x.n, lots(x.c)).map(([l, k]) => ({ cid: x.c.id, lid: l.id, n: k })));
+      done?.();
+      if (moving) undoable(`Moved ${n} to ${C.humidorName(S, d.dest)}`, () => takes.forEach(t => C.moveLot(S, t.cid, t.lid, d.dest, t.n)));
+      else if (action === 'smoke') undoable(`Smoked ${C.plural(n, 'cigar')}`, () => C.smokeSeveral(S, takes, d.date));
+      else undoable(`Took out ${n} (${d.reason.toLowerCase()})`, () => C.takeOut(S, takes, d.reason, d.date));
+    },
+    body: () => { const ls = lines(), left = cs.length - ls.length, choice = one ? C.takeable(one, scope) : []; return `<fieldset>${moving ? field('To', pickIn('dest', d.dest, dests, 'id')) : `${action === 'takeOut' ? field('Why', pickIn('reason', d.reason, C.REASONS.map(r => [r, r]))) : ''}${field('Date', dayIn('date', d.date))}`}
+      ${choice.length > 1 ? field('From lot', pickIn('lot', d.lot, [[null, 'Any, longest aged first'], ...choice.map(l => [l.id, join(C.humidorName(S, l.humidorID), C.shortDate(l.dateReceived), `${l.quantity} left`)])], 'id')) : ''}<p class="dim small">${note}</p></fieldset>
+      <fieldset><div class="row"><b class="grow">How many</b><button class="btn" data-act="fill" data-v="one">1 Each</button><button class="btn" data-act="fill" data-v="all">All</button></div>
+      ${each(ls, x => `<div class="row"><span class="grow"><b class="clip" style="display:block">${esc(C.displayName(x.c))}</b><span class="dim small clip" style="display:block">${esc(join(x.c.vitola, [...new Set(lots(x.c).map(l => C.humidorName(S, l.humidorID)))].join(', '), `${x.max} there`))}</span></span>${stepper(x.k, x.n, x.max)}</div>`)}
+      ${left ? `<p class="dim small">${left} of the ${cs.length} you picked ${left === 1 ? 'is' : 'are'} left out: none in stock${moving ? ', or already there' : ''}.</p>` : ''}</fieldset>`; } });
+}
 function humidorSheet(id) {
   const d = id ? structuredClone(S.humidors.find(h => h.id === id)) : C.makeHumidor();
   sheet({ title: id ? 'Edit Humidor' : 'New Humidor', save: 'Save', draft: d, valid: () => !!d.name.trim(), body: () => `<fieldset>${field('Name', text('name', d.name, 'placeholder="e.g. Desktop Humidor"'))}${field('Notes', area('notes', d.notes, 'Capacity, humidity pack, location…'), 'top')}</fieldset>`,
@@ -590,18 +637,23 @@ const acts = {
   filter: el => { ui.filter = el.dataset.v; render(); }, band: el => { ui.band = ui.band === el.dataset.v ? null : el.dataset.v; render(); },
   mode: el => { prefs.mode = el.dataset.v; savePrefs(); render(); }, period: el => { prefs.period = el.dataset.v; savePrefs(); render(); }, smokeOrder: el => { ui.smokeOrder = el.dataset.v; render(); },
   addCigars: addSheet, newHumidor: () => humidorSheet(),
+  pickMode() { const on = !ui.picking; stopPicking(); ui.picking = on; render(); },
+  pickRow(el) { ui.picked.delete(el.dataset.id) || ui.picked.add(el.dataset.id); showPicks(); },
+  pickAll() { const ids = collection.items.map(e => e.c.id), all = ids.every(id => ui.picked.has(id)); for (const id of ids) all ? ui.picked.delete(id) : ui.picked.add(id); showPicks(); },
+  pickFavorite() { const cs = picks(), on = !cs.every(c => c.favorite); stopPicking(); undoable(`${on ? 'Added' : 'Removed'} ${cs.length} ${on ? 'to' : 'from'} favorites`, () => { for (const c of cs) c.favorite = on; }); },
+  batch: el => batchSheet(el.dataset.v, picks().map(c => c.id), { scope: collection.scope, done: stopPicking }),
   smokeNow: () => pickToSmoke(false), reviewNow: () => pickToSmoke(true),
   smokeOne: el => smokeSheet(el.dataset.id), reviewOne: el => smokeSheet(el.dataset.id, { review: true }), editSmoke: el => reviewSheet(el.dataset.id), editCigar: el => cigarSheet(el.dataset.id), addLot: el => lotSheet(el.dataset.id),
   favorite: el => change(() => { const c = C.cigar(S, el.dataset.id); c.favorite = !c.favorite; }),
   cigarMenu(el) {
     const id = el.dataset.id, c = C.cigar(S, id), q = C.quantity(c), name = C.displayName(c);
-    menu(name, [q && ['Smoke One…', () => smokeSheet(id)], C.canReview(S, c) && ['Review…', () => smokeSheet(id, { review: true })], q && ['Move to Another Humidor…', () => moveSheet(id)], [c.favorite ? 'Remove from Favorites' : 'Add to Favorites', () => change(() => { c.favorite = !c.favorite; })], ['Edit…', () => cigarSheet(id)], ['Add a Lot…', () => lotSheet(id)],
+    menu(name, [q && ['Smoke One…', () => smokeSheet(id)], C.canReview(S, c) && ['Review…', () => smokeSheet(id, { review: true })], q && ['Take Out…', () => batchSheet('takeOut', [id])], q && ['Move to Another Humidor…', () => moveSheet(id)], [c.favorite ? 'Remove from Favorites' : 'Add to Favorites', () => change(() => { c.favorite = !c.favorite; })], ['Edit…', () => cigarSheet(id)], ['Add a Lot…', () => lotSheet(id)],
       ['Merge Into Another Cigar…', () => cigarPicker('Merge', `<p>Pick the cigar that <b>${esc(name)}</b> is a duplicate of. Its lots, photos and smokes move there, and this entry is removed.</p>`, C.active(S).filter(x => x !== c), c.brand, into => { undoable(`Merged ${name}`, () => C.merge(S, id, into)); if (route()[0] === 'c') location.replace(link('c', into)); })],
       ['Move to Trash', () => { const here = route()[0] === 'c'; undoable(`Moved ${name} to Trash`, () => { c.deletedAt = C.iso(new Date()); }); if (here) acts.back(); }, 'red']]);
   },
   lotMenu(el) {
     const { id, lot } = el.dataset, l = C.cigar(S, id).lots.find(x => x.id === lot);
-    menu(`${C.humidorName(S, l.humidorID)}, ${C.shortDate(l.dateReceived)}`, [l.quantity && ['Smoke One From This Lot…', () => smokeSheet(id, { lid: lot })], l.quantity && ['Review One From This Lot…', () => smokeSheet(id, { lid: lot, review: true })], l.quantity && ['Move…', () => moveSheet(id, lot)], ['Edit Lot…', () => lotSheet(id, lot)], ['Delete Lot', () => undoable('Lot deleted', () => { const c = C.cigar(S, id); c.lots = c.lots.filter(x => x.id !== lot); }), 'red']]);
+    menu(`${C.humidorName(S, l.humidorID)}, ${C.shortDate(l.dateReceived)}`, [l.quantity && ['Smoke One From This Lot…', () => smokeSheet(id, { lid: lot })], l.quantity && ['Review One From This Lot…', () => smokeSheet(id, { lid: lot, review: true })], l.quantity && ['Take Out From This Lot…', () => batchSheet('takeOut', [id], { lid: lot })], l.quantity && ['Move…', () => moveSheet(id, lot)], ['Edit Lot…', () => lotSheet(id, lot)], ['Delete Lot', () => undoable('Lot deleted', () => { const c = C.cigar(S, id); c.lots = c.lots.filter(x => x.id !== lot); }), 'red']]);
   },
   humidorMenu(el) {
     const id = el.dataset.id, i = S.humidors.findIndex(h => h.id === id);
