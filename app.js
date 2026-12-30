@@ -103,6 +103,7 @@ function undoable(message, f) {
 const ICONS = {
   box: 'M3 8h18v12H3zM3 8l2-4h14l2 4M12 12v3', stack: 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5', chart: 'M4 20V10M10 20V4M16 20v-8M21 20H3', star: 'M12 3l2.7 5.7 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3 1.2-6.2L3 9.5l6.3-.8z',
   bag: 'M4 8h16v12H4zM9 8V5h6v3', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', plus: 'M12 5v14M5 12h14', flame: 'M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-2 1-3 2-4 0 2 1 3 2 3 1-3-1-6 2-10z',
+  review: 'M4 5h16v11h-8l-4 4v-4H4zM8 9h8M8 12.5h5',
   gear: 'M4 7h10M18 7h2M4 17h2M10 17h10M14 5v4M18 5v4M14 5h4v4h-4zM6 15h4v4H6z', more: 'M5 12h.01M12 12h.01M19 12h.01', back: 'M15 5l-7 7 7 7', menu: 'M4 6h16M4 12h16M4 18h16', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', photo: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4M15 9h.01',
 };
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"${n === 'more' ? ' style="stroke-width:3.4"' : ''}><path d="${ICONS[n]}"/></svg>`;
@@ -113,6 +114,7 @@ const money = v => v.toLocaleString(undefined, { style: 'currency', currency: pr
 const tier = n => n >= 95 ? 's95' : n >= 90 ? 's90' : n >= 85 ? 's85' : n >= 80 ? 's80' : 's0';
 const score = n => n == null ? '<span class="score none" aria-label="Not rated yet">—</span>' : `<span class="score num ${tier(n)}" aria-label="Rating ${n} of 100">${n}</span>`;
 const readyPills = e => (e.ready ? pill(`${e.ready} ready`, 'ready') + ' ' : '') + (e.resting ? pill(`${e.resting} resting`, 'rest') : '');
+const favBtn = (c, cls = 'icon') => `<button class="${cls} fav" data-act="favorite" data-id="${c.id}" aria-label="${c.favorite ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${c.favorite}">${c.favorite ? '★' : '☆'}</button>`;
 const thumb = p => `<span class="thumb" ${p ? `data-photo="${esc(p)}"` : ''}>${icon('photo')}</span>`;
 const tile = (v, label, sub) => `<div class="card"><b class="num">${esc(v)}</b><span class="dim small">${esc(label)}${sub ? `<br>${esc(sub)}` : ''}</span></div>`;
 const seg = (opts, val, act) => `<div class="seg">${each(opts, ([v, t]) => `<button data-act="${act}" data-v="${esc(v)}" aria-pressed="${v === val}">${esc(t)}</button>`)}</div>`;
@@ -150,7 +152,7 @@ function render() {
   const [name, ...args] = route(), page = SCREENS[name](...args), view = $('#view'), top = view.scrollTop;
   document.title = `${page.title} · Cigar Humidor`;
   $('#bar').innerHTML = `${page.sub ? iconBtn('back', 'Back', 'back') : `<button class="icon" id="menuBtn" data-act="openSide" aria-label="Show sidebar">${icon('menu')}</button>`}
-    <h2 class="clip">${esc(page.title)}</h2>${page.tools || ''}${iconBtn('plus', 'Add cigars', 'addCigars')}${iconBtn('flame', 'Log a smoke', 'smokeNow')}`;
+    <h2 class="clip">${esc(page.title)}</h2>${page.tools || ''}${iconBtn('plus', 'Add cigars', 'addCigars')}${iconBtn('flame', 'Log a smoke', 'smokeNow')}${iconBtn('review', 'Review a cigar', 'reviewNow')}`;
   view.innerHTML = page.html;
   view.scrollTop = top;
   page.after?.();
@@ -161,7 +163,7 @@ function renderSide() {
   const at = location.hash, a = (href, ic, label, n) => `<a href="${href}" ${at === href ? 'aria-current="page"' : ''}>${icon(ic)}<span class="grow clip">${esc(label)}</span>${n ? `<span class="dim small num">${n}</span>` : ''}</a>`;
   const travel = C.sticksIn(S, 'h:'), review = C.toReview(S).length;
   $('#side').innerHTML = `<h2>Collection</h2>${a('#/inventory', 'box', 'Inventory', C.sticksIn(S, 'inventory'))}${a('#/all', 'stack', 'All Cigars', C.active(S).length)}
-    <h2>Smoking</h2>${a('#/log', 'chart', 'Smoke Log')}${a('#/review', 'star', 'To Review', review)}
+    <h2>Smoking</h2>${a('#/log', 'chart', 'Smoke Log')}${a('#/review', 'review', 'To Review', review)}
     <h2>Humidors</h2>${each(S.humidors, h => a(link('h', h.id), 'box', h.name, C.sticksIn(S, 'h:' + h.id)))}${travel ? a('#/h/', 'bag', C.UNASSIGNED, travel) : ''}
     <button data-act="newHumidor">${icon('plus')}New Humidor</button>
     <h2>App</h2>${a('#/trash', 'trash', 'Trash', C.trashed(S).length)}${a('#/settings', 'gear', 'Backup & Settings', backupDue() ? '!' : '')}`;
@@ -212,10 +214,10 @@ function places(e) {
   return [...m].sort((a, b) => (order.get(a[0]) ?? 1e9) - (order.get(b[0]) ?? 1e9)).map(([h, n], _, all) => C.humidorName(S, h) + (all.length > 1 ? ` ×${n}` : '')).join(' · ');
 }
 const cigarRow = (e, scope, r) => `<div class="item ${e.band}"><a href="${link('c', e.c.id)}">${thumb(e.c.photos[0])}<span class="grow">
-    <span class="strong clip" style="display:block">${esc(C.displayName(e.c))}${e.c.favorite ? ' <span aria-label="Favorite">★</span>' : ''}</span>
+    <span class="strong clip" style="display:block">${esc(C.displayName(e.c))}</span>
     <span class="dim small clip" style="display:block">${esc(join(C.sizeText(e.c), `aged ${C.shortAge(e.oldest)}`, e.stock.length > 1 && `${e.stock.length} lots`))}</span>
     ${!scope.startsWith('h:') && e.stock.length ? `<span class="dim small clip" style="display:block">${esc(places(e))}</span>` : ''}</span>
-    <span class="ready-pills">${readyPills(e)}</span><span class="num" aria-label="${sticks(e.qty)} in stock">×${e.qty}</span>${score(r.get(e.c.id))}</a>
+    <span class="ready-pills">${readyPills(e)}</span><span class="num" aria-label="${sticks(e.qty)} in stock">×${e.qty}</span>${score(r.get(e.c.id))}</a>${favBtn(e.c)}
     ${iconBtn('more', `Options for ${C.displayName(e.c)}`, 'cigarMenu', `data-id="${e.c.id}"`)}</div>`;
 const readyBar = e => `<span class="bar" ${e.qty ? '' : 'style="background:var(--line)"'}><i style="width:${e.qty ? e.ready / e.qty * 100 : 0}%"></i></span>`;
 function brandCards(items, scope) {
@@ -231,10 +233,12 @@ function brandPage(scope, brand) {
   return { title: brand, sub: true, html: `<div class="stack"><div><h1>${esc(brand)}</h1><p class="dim">${C.plural(es.length, 'cigar')} · ${sticks(C.sum(es, e => e.qty))}</p></div>
     ${part('Ready to smoke', es.filter(e => e.ready))}${part('Resting', es.filter(e => !e.ready && e.resting))}${part('Smoked out', es.filter(e => !e.qty))}</div>` };
 }
-const card = (e, r) => `<div class="${e.band}"><a class="row" style="color:inherit;text-decoration:none;align-items:start" href="${link('c', e.c.id)}">${thumb(e.c.photos[0])}<span class="grow"><b>${esc(C.title(e.c))}${e.c.favorite ? ' ★' : ''}</b><br><span class="dim small">${esc(join(C.sizeText(e.c), e.c.wrapper))}</span></span></a>
+const card = (e, r) => `<div class="${e.band}"><div class="row" style="align-items:start;gap:4px"><a class="row grow" style="color:inherit;text-decoration:none;align-items:start" href="${link('c', e.c.id)}">${thumb(e.c.photos[0])}<span class="grow"><b>${esc(C.title(e.c))}</b><br><span class="dim small">${esc(join(C.sizeText(e.c), e.c.wrapper))}</span></span></a>${favBtn(e.c)}</div>
     <span>${readyPills(e)} ${pill(`Aged ${C.shortAge(e.oldest)}`)} ${r.has(e.c.id) ? pill(`★ ${r.get(e.c.id)}`) : ''}</span>
     ${each([...e.lots].sort((a, b) => Date.parse(a.dateReceived) - Date.parse(b.dateReceived)), l => `<span class="row small"><span class="grow clip">${C.shortDate(l.dateReceived)} <span class="dim">${esc(join(`${l.quantity} of ${l.originalQuantity}`, l.seller, l.pricePaid > 0 && money(l.pricePaid)))}</span></span>${lotState(l, true)}</span>`)}
-    <span class="row" style="margin-top:auto"><b class="grow">${sticks(e.qty)}</b><button class="btn main" data-act="smokeOne" data-id="${e.c.id}" ${e.qty ? '' : 'disabled'}>Smoke one</button></span></div>`;
+    <span class="row" style="margin-top:auto"><b class="grow">${sticks(e.qty)}</b>${smokeBtns(e.c)}</span></div>`;
+/** Smoke only takes one out and logs it. Review also rates it. */
+const smokeBtns = c => `<button class="btn main" data-act="smokeOne" data-id="${c.id}" ${C.quantity(c) ? '' : 'disabled'}>Smoke</button><button class="btn" data-act="reviewOne" data-id="${c.id}" ${C.canReview(S, c) ? '' : 'disabled'}>Review</button>`;
 const lotState = (l, short) => !l.quantity ? pill('Empty') : C.isReady(l) ? pill('Ready', 'ready') : pill(short ? `${C.restLeft(l)}d left` : `Resting · ${C.plural(C.restLeft(l), 'day')} left`, 'rest');
 
 // MARK: Cigar page
@@ -250,12 +254,12 @@ function cigarPage(id) {
   const lots = [...c.lots].sort((a, b) => !a.quantity - !b.quantity || Date.parse(a.dateReceived) - Date.parse(b.dateReceived));
   const data = `data-id="${id}"`;
   return { title: C.displayName(c), sub: true,
-    tools: c.deletedAt ? '' : `<button class="btn plain" data-act="smokeOne" ${data} ${q ? '' : 'disabled'}>Smoke One</button>${iconBtn('pen', 'Edit', 'editCigar', data)}${iconBtn('more', 'More', 'cigarMenu', data)}`,
+    tools: c.deletedAt ? '' : `${iconBtn('pen', 'Edit', 'editCigar', data)}${iconBtn('more', 'More', 'cigarMenu', data)}`,
     html: `<div class="stack page">
     ${c.deletedAt ? `<div class="note row wrap"><span class="grow">In Trash since ${C.shortDate(c.deletedAt)}</span>${btn('Restore', 'restoreCigar', 'main', data)}${btn('Delete Permanently', 'eraseCigar', 'red', data)}</div>` : ''}
     <div class="row" style="align-items:start"><div class="grow stack tight"><p class="dim small strong">${esc(c.brand)}</p>
-      <h1>${esc(C.title(c))} <button data-act="favorite" ${data} aria-label="${c.favorite ? 'Remove from favorites' : 'Add to favorites'}" aria-pressed="${c.favorite}" style="min-width:44px;min-height:44px;text-align:center;color:var(--accent)">${c.favorite ? '★' : '☆'}</button></h1>
-      <p class="dim">${esc(join(C.sizeText(c), c.strength))}</p><p>${readyPills(e)} ${pill(`${q} in stock`)} ${smokes.length ? pill(`${smokes.length} smoked`) : ''}</p></div>
+      <h1>${esc(C.title(c))} ${favBtn(c, '')}</h1>
+      <p class="dim">${esc(join(C.sizeText(c), c.strength))}</p><p>${readyPills(e)} ${pill(`${q} in stock`)} ${smokes.length ? pill(`${smokes.length} smoked`) : ''}</p>${c.deletedAt ? '' : `<div class="row wrap" style="margin-top:8px">${smokeBtns(c)}</div>`}</div>
       ${rating ? `<div style="text-align:center"><span class="score num ${tier(rating.value)}" style="font-size:2rem;padding:6px 14px">${rating.value}</span><br><span class="dim small">${rating.count === 1 ? '1 rating' : `avg of ${rating.count}`}</span></div>` : ''}</div>
     <div class="photos">${each(c.photos, p => `<button data-act="openPhoto" ${data} data-v="${esc(p)}" aria-label="Open photo">${thumb(p)}</button>`)}<label class="thumb add filebtn">${icon('photo')}Add photos<input type="file" id="photoFiles" ${data} accept="image/*" multiple></label></div>
     <section class="stack tight"><h2>Lots <span class="dim small">each purchase keeps its own humidor, dates and rest</span></h2>${each(lots, l => lotCard(c, l))}${btn('Add a Lot', 'addLot', 'plain', data)}</section>
@@ -263,7 +267,7 @@ function cigarPage(id) {
       ${fact('Strength', dash(join(c.strength && `${c.strength} (listed)`, c.strength ? feltText : feltText && feltText[0].toUpperCase() + feltText.slice(1))))}${cx ? fact('Flavor complexity', `${score(cx.value)} <span class="dim small">${cx.count === 1 ? '1 smoke' : `avg of ${cx.count} smokes`}</span>`) : ''}
       ${fact('Smoke time', esc(c.smokeTime))}${fact('Magazine rating', esc(c.magazineRating))}</dl><p><a href="${esc(search)}" target="_blank" rel="noopener noreferrer">Look up this blend online</a> <span class="dim small">(needs internet)</span></p></section>
     ${c.notes ? `<section class="stack tight"><h2>Notes</h2><pre class="notes">${esc(c.notes)}</pre></section>` : ''}
-    <section class="stack tight"><h2>Smokes ${smokes.length ? `<span class="dim small">${smokes.length} logged</span>` : ''}</h2>${smokes.length ? each(smokes, s => smokeRow(s)) : '<p class="dim">Not smoked yet. Tap Smoke One when you light one up.</p>'}</section>
+    <section class="stack tight"><h2>Smokes ${smokes.length ? `<span class="dim small">${smokes.length} logged</span>` : ''}</h2>${smokes.length ? each(smokes, s => smokeRow(s)) : '<p class="dim">Not smoked yet. Tap Smoke when you light one up, or Review to rate it too.</p>'}</section>
     ${priced.length ? `<section class="stack tight"><h2>Price history</h2><table class="num">${each(priced, l => `<tr><td class="dim">${C.shortDate(l.dateReceived)}<td>${dash(l.seller)}<td class="dim">×${l.originalQuantity}<td class="strong">${money(l.pricePaid)}</tr>`)}</table>${priced.length > 1 ? `<p class="dim small">Range ${money(Math.min(...prices))} to ${money(Math.max(...prices))} per stick</p>` : ''}</section>` : ''}
     ${c.history.length ? `<details><summary class="strong">Activity (${C.plural(c.history.length, 'event')})</summary><table class="num small">${each([...c.history].sort((a, b) => Date.parse(b.date) - Date.parse(a.date)), h => `<tr><td class="dim">${C.shortDate(h.date)}<td>${esc(h.type)}<td>${h.quantity > 0 ? '+' : ''}${h.quantity}<td>${h.price > 0 ? money(h.price) : ''}<td class="dim">${esc(h.humidor)}</tr>`)}</table></details>` : ''}</div>` };
 }
@@ -280,7 +284,10 @@ const smokeRow = (s, named) => `<button class="item fresh" data-act="editSmoke" 
 
 // MARK: To Review, Trash
 
-function reviewPage() { const l = C.toReview(S); return { title: 'To Review', html: `<div class="stack tight">${l.length ? `<p class="dim">Smokes logged without a rating wait here. Tap one to rate it.</p>${each(l, s => smokeRow(s, true))}` : '<p class="empty">Nothing to review.</p>'}</div>` }; }
+function reviewPage() {
+  const l = C.toReview(S);
+  return { title: 'To Review', tools: l.length ? btn('Clear All', 'clearReviews', 'plain') : '', html: `<div class="stack tight">${l.length ? `<p class="dim">Smokes you put aside to review later. Tap one to review it. Clear only takes it off this list: it stays in your Smoke Log, and the cigar stays smoked.</p>${each(l, s => `<div class="row">${smokeRow(s, true)}${btn('Clear', 'clearReview', '', `data-id="${s.id}"`)}</div>`)}` : '<p class="empty">Nothing to review. To put a smoke here, choose Smoke, Review Later when you log it.</p>'}</div>` };
+}
 function trashPage() {
   const l = C.trashed(S).sort((a, b) => Date.parse(b.deletedAt) - Date.parse(a.deletedAt));
   return { title: 'Trash', tools: l.length ? btn('Empty Trash', 'emptyTrash', 'plain red') : '', html: `<div class="stack tight">${l.length ? each(l, c => `<div class="item fresh"><a href="${link('c', c.id)}">${thumb(c.photos[0])}<span class="grow"><b>${esc(C.displayName(c))}</b><br><span class="dim small">Deleted ${C.shortDate(c.deletedAt)} · ${sticks(C.quantity(c))}</span></span></a>${btn('Restore', 'restoreCigar', '', `data-id="${c.id}"`)}</div>`) : '<p class="empty">Trash is empty. Deleted cigars land here so you can restore them.</p>'}</div>` };
@@ -487,26 +494,36 @@ function ratingSheet(o) {
       addFlavor() { const f = $('#otherFlavor', sh.el).value.trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase()); if (f && !d.flavors.includes(f)) d.flavors.push(f); keep(); }, ...o.on } });
   return sh;
 }
-const cleanSmoke = ({ open, listed, ...s }) => s;
+const cleanSmoke = ({ open, listed, logged, ...s }) => s;
 
-function smokeSheet(cid, lid) {
+/** Smoke: takes a stick out and logs it, nothing more. Review: also rates it. A review counts as a smoke too, unless it's for one already in the log. */
+function smokeSheet(cid, { lid, review } = {}) {
   const c = cid && C.cigar(S, cid), lots = c ? C.stockLots(c).sort((a, b) => !C.isReady(a) - !C.isReady(b) || Date.parse(C.agingStart(a)) - Date.parse(C.agingStart(b))) : [];
-  if (c && !lots.length) return;
-  const d = { ...C.makeSmoke({ cigarID: cid }), lotID: lid || lots[0]?.id || null, listed: c?.strength, open: false }, lot = () => lots.find(l => l.id === d.lotID);
-  const log = rated => { if (!rated) d.rating = null; sh.close(); undoable(d.rating == null ? 'Logged. It\'s waiting in To Review' : 'Smoke logged', () => C.logSmoke(S, cleanSmoke(d))); };
-  const sh = ratingSheet({ title: c ? C.displayName(c) : 'Smoke a cigar you don\'t own', save: 'Log Smoke', draft: d, valid: () => !!c || !!(d.brand.trim() || d.name.trim()), onSave: () => log(true), on: { later: () => log(false) },
-    body: () => `<fieldset>${field('Date', dayIn('date', d.date))}${!c ? `<div data-brand class="stack tight">${field('Brand', text('brand', d.brand, 'list="dl-brands"'))}${field('Line / Name', text('name', d.name, 'list="dl-names"'))}${field('Vitola', text('vitola', d.vitola, 'list="dl-vitolas"'))}${field('Wrapper', text('wrapper', d.wrapper))}${field('Where', text('humidor', d.humidor, 'placeholder="Lounge, friend, gift…"'))}</div>`
+  const logged = c && review ? C.unreviewedSmokes(S, cid).filter(s => !lid || s.lotID === lid).slice(0, 5) : [];
+  if (c && !lots.length && !logged.length) return;
+  // A review right after smoking is about that smoke, so it doesn't take out a second stick.
+  const justSmoked = logged.find(s => C.dayKey(s.date) === C.dayKey(new Date()) || Math.abs(Date.now() - Date.parse(s.date)) < 6 * 36e5) || (!lots.length && logged[0]);
+  const d = { ...C.makeSmoke({ cigarID: cid }), lotID: lid || lots[0]?.id || null, listed: c?.strength, open: false, logged: justSmoked ? justSmoked.id : null }, lot = () => lots.find(l => l.id === d.lotID);
+  const log = later => {
+    sh.close();
+    if (d.logged) return change(() => C.updateSmoke(S, C.withReview(S.smokes.find(s => s.id === d.logged), cleanSmoke(d))));
+    undoable(review ? 'Smoke and review logged' : later ? 'Smoke logged. It\'s waiting in To Review' : 'Smoke logged', () => C.logSmoke(S, { ...cleanSmoke(d), needsReview: later }));
+  };
+  const which = () => logged.length ? field('Review of', pickIn('logged', d.logged, [...(lots.length ? [[null, 'A new smoke']] : []), ...logged.map(s => [s.id, `The one you logged ${C.shortDate(s.date)}`])], 'id')) : '';
+  const sh = ratingSheet({ title: c ? C.displayName(c) : `${review ? 'Review' : 'Smoke'} a cigar you don't own`, save: review ? 'Save Review' : 'Smoke', draft: d, valid: () => !!c || !!(d.brand.trim() || d.name.trim()), onSave: () => log(false), on: { later: () => log(true) },
+    body: () => `<fieldset>${which()}${d.logged ? '' : `${field('Date', dayIn('date', d.date))}${!c ? `<div data-brand class="stack tight">${field('Brand', text('brand', d.brand, 'list="dl-brands"'))}${field('Line / Name', text('name', d.name, 'list="dl-names"'))}${field('Vitola', text('vitola', d.vitola, 'list="dl-vitolas"'))}${field('Wrapper', text('wrapper', d.wrapper))}${field('Where', text('humidor', d.humidor, 'placeholder="Lounge, friend, gift…"'))}</div>`
       : lots.length > 1 ? field('From lot', pickIn('lotID', d.lotID, lots.map(l => [l.id, join(C.humidorName(S, l.humidorID), C.shortDate(l.dateReceived), `aged ${C.shortAge(C.agingDays(l))}`, C.isReady(l) ? 'ready' : `${C.restLeft(l)}d rest left`)]), 'id')) : `<p><span class="dim">From</span> ${esc(C.humidorName(S, lots[0].humidorID))}, aged ${C.shortAge(C.agingDays(lots[0]))}</p>`}
-      ${c && !C.isReady(lot()) ? `<p class="note">This lot is still resting: ${C.restDone(lot())} of ${C.plural(lot().restDays, 'day')}, ready ${C.shortDate(C.readyDate(lot()))}. You can still smoke one, and it'll be marked as smoked early.</p>` : ''}</fieldset>
-      ${ratingFields(d)}<button class="btn" data-act="later">Log Now, Rate Later</button>` });
+      ${c && !C.isReady(lot()) ? `<p class="note">This lot is still resting: ${C.restDone(lot())} of ${C.plural(lot().restDays, 'day')}, ready ${C.shortDate(C.readyDate(lot()))}. You can still smoke one, and it'll be marked as smoked early.</p>` : ''}`}
+      ${c ? `<p class="dim small">${d.logged ? "It's already in your Smoke Log, so no other stick is taken out." : review ? 'Saving the review also logs the smoke and takes one stick out.' : 'Takes one stick out and adds it to your Smoke Log.'}</p>` : ''}</fieldset>
+      ${review ? ratingFields(d) : '<button class="btn" data-act="later">Smoke, Review Later</button>'}` });
 }
 function reviewSheet(id) {
   const s = S.smokes.find(x => x.id === id); if (!s) return;
   const d = { ...structuredClone(s), listed: s.cigarID && C.cigar(S, s.cigarID)?.strength, open: Object.keys(s.scores).length > 0 };
   const sh = ratingSheet({ title: C.displayName(s, 'Unknown cigar'), save: 'Save', draft: d,
-    onSave: () => change(() => { const n = cleanSmoke(d); if (n.rating != null) n.needsReview = false; S.smokes[S.smokes.findIndex(x => x.id === id)] = n; }),
-    on: { remove() { sh.close(); undoable('Smoke removed', () => C.deleteSmoke(S, id)); } },
-    body: () => `<fieldset>${field('Date', dayIn('date', d.date))}<p class="dim small">${esc(join(d.vitola, d.agedDays != null && `aged ${C.shortAge(d.agedDays)}`, d.smokedEarly && 'smoked early'))}</p></fieldset>${ratingFields(d)}<button class="btn red" data-act="remove">Remove from Log</button>` });
+    onSave: () => change(() => C.updateSmoke(S, cleanSmoke(d))),
+    on: { remove() { sh.close(); undoable('Smoke removed from the log', () => C.deleteSmoke(S, id)); }, putBack() { sh.close(); undoable('Smoke removed. Cigar back in inventory', () => C.deleteSmoke(S, id, true)); } },
+    body: () => `<fieldset>${field('Date', dayIn('date', d.date))}<p class="dim small">${esc(join(d.vitola, d.agedDays != null && `aged ${C.shortAge(d.agedDays)}`, d.smokedEarly && 'smoked early'))}</p></fieldset>${ratingFields(d)}<button class="btn red" data-act="remove">Remove from Log</button>${C.sourceLot(S, s) ? '<button class="btn red" data-act="putBack">Remove and Put Back in Inventory</button>' : ''}` });
 }
 /** Searchable list of cigars; calls done(id) with the one picked. */
 function cigarPicker(title, intro, list, search, done, extra = '', on = {}) {
@@ -564,6 +581,8 @@ function addSheet() {
 
 // MARK: What each button does
 
+const pickToSmoke = review => cigarPicker(review ? 'Review a Cigar' : 'Log a Smoke', review ? '<p class="dim">A review also logs the smoke and takes the cigar out of your humidor.</p>' : '', C.active(S).filter(c => review ? C.canReview(S, c) : C.quantity(c)), '',
+  id => smokeSheet(id, { review }), '<button class="btn" data-act="other">A Cigar Not in My Humidor</button>', { other: () => smokeSheet(null, { review }) });
 const acts = {
   back: () => ui.depth > 0 ? history.back() : goHome(), openSide: () => document.body.classList.add('side'), closeSide: () => document.body.classList.remove('side'),
   undo() { const s = toast.undo; if (s) { change(() => { S = s; }); toast('Undone'); } },
@@ -571,24 +590,26 @@ const acts = {
   filter: el => { ui.filter = el.dataset.v; render(); }, band: el => { ui.band = ui.band === el.dataset.v ? null : el.dataset.v; render(); },
   mode: el => { prefs.mode = el.dataset.v; savePrefs(); render(); }, period: el => { prefs.period = el.dataset.v; savePrefs(); render(); }, smokeOrder: el => { ui.smokeOrder = el.dataset.v; render(); },
   addCigars: addSheet, newHumidor: () => humidorSheet(),
-  smokeNow: () => cigarPicker('Log a Smoke', '', C.active(S).filter(C.quantity), '', id => smokeSheet(id), '<button class="btn" data-act="other">A Cigar Not in My Humidor</button>', { other: () => smokeSheet(null) }),
-  smokeOne: el => smokeSheet(el.dataset.id), editSmoke: el => reviewSheet(el.dataset.id), editCigar: el => cigarSheet(el.dataset.id), addLot: el => lotSheet(el.dataset.id),
+  smokeNow: () => pickToSmoke(false), reviewNow: () => pickToSmoke(true),
+  smokeOne: el => smokeSheet(el.dataset.id), reviewOne: el => smokeSheet(el.dataset.id, { review: true }), editSmoke: el => reviewSheet(el.dataset.id), editCigar: el => cigarSheet(el.dataset.id), addLot: el => lotSheet(el.dataset.id),
   favorite: el => change(() => { const c = C.cigar(S, el.dataset.id); c.favorite = !c.favorite; }),
   cigarMenu(el) {
     const id = el.dataset.id, c = C.cigar(S, id), q = C.quantity(c), name = C.displayName(c);
-    menu(name, [q && ['Smoke One…', () => smokeSheet(id)], q && ['Move to Another Humidor…', () => moveSheet(id)], [c.favorite ? 'Remove from Favorites' : 'Add to Favorites', () => change(() => { c.favorite = !c.favorite; })], ['Edit…', () => cigarSheet(id)], ['Add a Lot…', () => lotSheet(id)],
+    menu(name, [q && ['Smoke One…', () => smokeSheet(id)], C.canReview(S, c) && ['Review…', () => smokeSheet(id, { review: true })], q && ['Move to Another Humidor…', () => moveSheet(id)], [c.favorite ? 'Remove from Favorites' : 'Add to Favorites', () => change(() => { c.favorite = !c.favorite; })], ['Edit…', () => cigarSheet(id)], ['Add a Lot…', () => lotSheet(id)],
       ['Merge Into Another Cigar…', () => cigarPicker('Merge', `<p>Pick the cigar that <b>${esc(name)}</b> is a duplicate of. Its lots, photos and smokes move there, and this entry is removed.</p>`, C.active(S).filter(x => x !== c), c.brand, into => { undoable(`Merged ${name}`, () => C.merge(S, id, into)); if (route()[0] === 'c') location.replace(link('c', into)); })],
       ['Move to Trash', () => { const here = route()[0] === 'c'; undoable(`Moved ${name} to Trash`, () => { c.deletedAt = C.iso(new Date()); }); if (here) acts.back(); }, 'red']]);
   },
   lotMenu(el) {
     const { id, lot } = el.dataset, l = C.cigar(S, id).lots.find(x => x.id === lot);
-    menu(`${C.humidorName(S, l.humidorID)}, ${C.shortDate(l.dateReceived)}`, [l.quantity && ['Smoke One From This Lot…', () => smokeSheet(id, lot)], l.quantity && ['Move…', () => moveSheet(id, lot)], ['Edit Lot…', () => lotSheet(id, lot)], ['Delete Lot', () => undoable('Lot deleted', () => { const c = C.cigar(S, id); c.lots = c.lots.filter(x => x.id !== lot); }), 'red']]);
+    menu(`${C.humidorName(S, l.humidorID)}, ${C.shortDate(l.dateReceived)}`, [l.quantity && ['Smoke One From This Lot…', () => smokeSheet(id, { lid: lot })], l.quantity && ['Review One From This Lot…', () => smokeSheet(id, { lid: lot, review: true })], l.quantity && ['Move…', () => moveSheet(id, lot)], ['Edit Lot…', () => lotSheet(id, lot)], ['Delete Lot', () => undoable('Lot deleted', () => { const c = C.cigar(S, id); c.lots = c.lots.filter(x => x.id !== lot); }), 'red']]);
   },
   humidorMenu(el) {
     const id = el.dataset.id, i = S.humidors.findIndex(h => h.id === id);
     menu(S.humidors[i].name, [['Edit Name and Notes…', () => humidorSheet(id)], i > 0 && ['Move Up in List', () => change(() => C.moveHumidor(S, id, -1))], i < S.humidors.length - 1 && ['Move Down in List', () => change(() => C.moveHumidor(S, id, 1))],
       ['Delete Humidor…', async () => { if (await ask(`Delete ${S.humidors[i].name}?`, `<p>Cigars inside are kept and moved to ${C.UNASSIGNED}.</p>`, 'Delete', true)) { undoable('Humidor deleted', () => { location.hash = '#/inventory'; C.deleteHumidor(S, id); }); } }, 'red']]);
   },
+  clearReview: el => undoable('Cleared from To Review', () => C.clearToReview(S, [el.dataset.id])),
+  clearReviews() { const ids = C.toReview(S).map(s => s.id); undoable(`Cleared ${C.plural(ids.length, 'smoke')} from To Review`, () => C.clearToReview(S, ids)); },
   restoreCigar: el => change(() => C.restoreCigar(S, el.dataset.id)),
   async eraseCigar(el) { if (await ask('Delete permanently?', "<p>This can't be undone. Its smokes stay in your Smoke Log.</p>", 'Delete', true)) { change(() => { S.cigars = S.cigars.filter(c => c.id !== el.dataset.id); }); acts.back(); } },
   async emptyTrash() { if (await ask('Empty the Trash?', `<p>${C.plural(C.trashed(S).length, 'cigar')} will be gone for good. Their smokes stay in your Smoke Log.</p>`, 'Empty Trash', true)) change(() => { S.cigars = C.active(S); }); },

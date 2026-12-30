@@ -174,6 +174,12 @@ const Core = (() => {
     return v.length ? { value: Math.round(avg(v)), count: v.length } : null;
   }
   const toReview = S => S.smokes.filter(s => s.needsReview).sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+  /** Nothing has been noted about this smoke yet, so a review can still be added to it. */
+  const isUnreviewed = s => s.rating == null && !Object.keys(s.scores).length && !s.strength && !s.flavors.length && !s.notes && !s.pairing && !s.smokeMinutes;
+  /** Logged smokes of a cigar that a review can still be added to, newest first. Imported ones are old, and can be reviewed from the Smoke Log. */
+  const unreviewedSmokes = (S, cid) => smokesOf(S, cid).filter(s => isUnreviewed(s) && !s.imported);
+  /** Whether there is something to review: a stick to smoke, or a smoke logged without a review. */
+  const canReview = (S, c) => quantity(c) > 0 || unreviewedSmokes(S, c.id).length > 0;
   const unique = a => [...new Set(a.filter(Boolean))].sort(ci);
   const suggestions = {
     brands: S => unique(active(S).map(c => c.brand)), vitolas: S => unique(S.cigars.map(c => c.vitola)),
@@ -236,10 +242,10 @@ const Core = (() => {
       else S.cigars.push(makeCigar({ brand: trim(line.brand), name: trim(line.name), vitola: trim(line.vitola), lots: [lot], history: [ev] }));
     }
   }
-  /** Logs a smoke; when it comes from a lot, one stick is taken out of that lot. */
+  /** Logs a smoke; when it comes from a lot, one stick is taken out of that lot. It only goes on the To Review list when the draft asks for it. */
   function logSmoke(S, draft) {
     const s = makeSmoke(draft), c = s.cigarID && cigar(S, s.cigarID);
-    if (s.rating == null) s.needsReview = true;
+    if (!isUnreviewed(s)) s.needsReview = false;
     if (c) {
       Object.assign(s, { brand: c.brand, name: c.name, vitola: c.vitola, wrapper: c.wrapper });
       const l = c.lots.find(x => x.id === s.lotID);
@@ -252,13 +258,26 @@ const Core = (() => {
     S.smokes.push(s);
     return s;
   }
-  /** Removes a smoke from the log and puts the stick back in its lot. */
-  function deleteSmoke(S, sid) {
+  function updateSmoke(S, s) {
+    const i = S.smokes.findIndex(x => x.id === s.id);
+    if (i >= 0) S.smokes[i] = isUnreviewed(s) ? s : { ...s, needsReview: false };
+  }
+  /** Copies the review from one smoke to another. When and what was smoked stay as they are. */
+  const withReview = (s, { rating, scores, strength, flavors, notes, pairing, smokeMinutes }) => ({ ...s, rating, scores, strength, flavors, notes, pairing, smokeMinutes });
+  /** Takes smokes off the To Review list. They stay in the Smoke Log and their sticks stay smoked. */
+  const clearToReview = (S, ids) => { for (const s of S.smokes) if (ids.includes(s.id)) s.needsReview = false; };
+  /** The lot a logged smoke came from, when its stick can still go back there. */
+  function sourceLot(S, s) {
+    const c = !s.imported && cigar(S, s.cigarID);
+    return c && !c.deletedAt && c.lots.find(x => x.id === s.lotID) || null;
+  }
+  /** Removes a smoke from the log. The cigar stays smoked unless putBack returns the stick to its lot. */
+  function deleteSmoke(S, sid, putBack) {
     const s = S.smokes.find(x => x.id === sid);
     if (!s) return;
     S.smokes = S.smokes.filter(x => x !== s);
-    const c = cigar(S, s.cigarID), l = c && c.lots.find(x => x.id === s.lotID);
-    if (s.imported || !l) return;
+    const l = putBack && sourceLot(S, s), c = cigar(S, s.cigarID);
+    if (!l) return;
     l.quantity++;
     const h = c.history.findIndex(e => e.type === 'Smoked' && Math.abs(Date.parse(e.date) - Date.parse(s.date)) < 1000);
     if (h >= 0) c.history.splice(h, 1);
@@ -432,6 +451,6 @@ const Core = (() => {
 
   return { UNASSIGNED, STRENGTHS, FLAVORS, REST_PRESETS, SCORES, BANDS, sum, avg, ci, plural, uuid, iso, midnight, daysBetween, dayKey, setDay, shortDate, shortAge, agingText,
     makeLot, makeCigar, makeSmoke, makeHumidor, readFile, empty, agingStart, agingDays, readyDate, isReady, restLeft, restDone, quantity, stockLots, displayName, title, brandKey, sizeText, band,
-    active, trashed, cigar, humidorName, scopeHumidor, cigarsIn, sticksIn, entry, entries, query, nextUp, smokesOf, averageRatings, average, toReview, suggestions,
-    deleteHumidor, moveHumidor, restoreCigar, merge, restingLots, moveLot, matching, validLines, addBatch, logSmoke, deleteSmoke, inventoryCSV, smokeCSV, wrapperFamily, groups, agingTrend, readJournal, importJournal };
+    active, trashed, cigar, humidorName, scopeHumidor, cigarsIn, sticksIn, entry, entries, query, nextUp, smokesOf, averageRatings, average, toReview, isUnreviewed, unreviewedSmokes, canReview, suggestions,
+    deleteHumidor, moveHumidor, restoreCigar, merge, restingLots, moveLot, matching, validLines, addBatch, logSmoke, updateSmoke, withReview, clearToReview, sourceLot, deleteSmoke, inventoryCSV, smokeCSV, wrapperFamily, groups, agingTrend, readJournal, importJournal };
 })();

@@ -1,6 +1,6 @@
 // Keeps a complete copy of the app on the device so it opens with no internet.
 // Change VERSION whenever any file below changes: that is what makes iPads fetch the new one.
-const VERSION = '2026-12-19.1';
+const VERSION = '2026-12-29.1';
 const CACHE = 'humidor-' + VERSION;
 const FILES = ['./', 'style.css', 'core.js', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
